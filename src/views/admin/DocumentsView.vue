@@ -1,0 +1,212 @@
+<template>
+  <div class="page-card">
+    <div class="page-header">
+      <h2>文档管理</h2>
+      <el-button type="primary" @click="uploadVisible = true">
+        <el-icon><Upload /></el-icon> 上传文档
+      </el-button>
+    </div>
+
+    <div class="toolbar">
+      <el-select v-model="query.categoryId" placeholder="选择分类" clearable style="width: 180px" @change="loadData">
+        <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+      </el-select>
+      <el-input
+        v-model="query.keyword"
+        placeholder="搜索文档名称"
+        clearable
+        style="width: 240px"
+        @keyup.enter="loadData"
+        @clear="loadData"
+      >
+        <template #append>
+          <el-button :icon="Search" @click="loadData" />
+        </template>
+      </el-input>
+    </div>
+
+    <el-table :data="tableData" v-loading="loading" stripe border>
+      <el-table-column prop="id" label="ID" width="80" />
+      <el-table-column prop="fileName" label="文件名" min-width="200" show-overflow-tooltip />
+      <el-table-column prop="categoryName" label="分类" width="120" />
+      <el-table-column prop="fileSize" label="大小" width="100">
+        <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
+      </el-table-column>
+      <el-table-column prop="chunkCount" label="切片数" width="90" />
+      <el-table-column prop="status" label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'SUCCESS' || row.status === 1 ? 'success' : 'warning'" size="small">
+            {{ row.status === 'SUCCESS' || row.status === 1 ? '已入库' : row.status || '处理中' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="createTime" label="上传时间" min-width="160" />
+      <el-table-column label="操作" width="100" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div class="pagination-wrap">
+      <el-pagination
+        v-model:current-page="query.page"
+        v-model:page-size="query.size"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next, jumper"
+        background
+        @size-change="loadData"
+        @current-change="loadData"
+      />
+    </div>
+
+    <el-dialog v-model="uploadVisible" title="上传文档" width="520px" destroy-on-close @closed="resetUpload">
+      <el-form label-width="80px">
+        <el-form-item label="分类" required>
+          <el-select v-model="uploadForm.categoryId" placeholder="请选择分类" style="width: 100%">
+            <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="文件" required>
+          <el-upload
+            ref="uploadRef"
+            drag
+            :auto-upload="false"
+            :limit="1"
+            :accept="DOCUMENT_ACCEPT"
+            :on-change="handleFileChange"
+            :on-remove="() => (uploadForm.file = null)"
+          >
+            <el-icon class="el-icon--upload" :size="40"><UploadFilled /></el-icon>
+            <div class="el-upload__text">将文件拖到此处，或<em>点击上传</em></div>
+            <template #tip>
+              <div class="el-upload__tip">{{ DOCUMENT_UPLOAD_TIP }}</div>
+            </template>
+          </el-upload>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="uploadVisible = false">取消</el-button>
+        <el-button type="primary" :loading="uploading" @click="handleUpload">开始上传</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
+import { getDocuments, uploadDocument, deleteDocument, getCategories } from '@/api/admin'
+import { DOCUMENT_ACCEPT, DOCUMENT_UPLOAD_TIP } from '@/constants/documentTypes'
+
+const loading = ref(false)
+const uploading = ref(false)
+const tableData = ref([])
+const categories = ref([])
+const total = ref(0)
+const uploadVisible = ref(false)
+const uploadRef = ref(null)
+
+const query = reactive({ page: 1, size: 10, categoryId: null, keyword: '' })
+const uploadForm = reactive({ categoryId: null, file: null })
+
+function formatSize(bytes) {
+  if (!bytes) return '-'
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB'
+}
+
+async function loadCategories() {
+  try {
+    const data = await getCategories()
+    categories.value = Array.isArray(data) ? data : data?.records || data?.list || []
+  } catch {
+    categories.value = []
+  }
+}
+
+async function loadData() {
+  loading.value = true
+  try {
+    const params = { page: query.page, size: query.size }
+    if (query.categoryId) params.categoryId = query.categoryId
+    if (query.keyword) params.keyword = query.keyword
+    const data = await getDocuments(params)
+    if (Array.isArray(data)) {
+      tableData.value = data
+      total.value = data.length
+    } else {
+      tableData.value = data?.records || data?.list || []
+      total.value = data?.total || tableData.value.length
+    }
+  } catch {
+    tableData.value = []
+    total.value = 0
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleFileChange(file) {
+  uploadForm.file = file.raw
+}
+
+function resetUpload() {
+  uploadForm.categoryId = null
+  uploadForm.file = null
+  uploadRef.value?.clearFiles()
+}
+
+async function handleUpload() {
+  if (!uploadForm.categoryId) {
+    ElMessage.warning('请选择分类')
+    return
+  }
+  if (!uploadForm.file) {
+    ElMessage.warning('请选择文件')
+    return
+  }
+
+  uploading.value = true
+  try {
+    const formData = new FormData()
+    formData.append('file', uploadForm.file)
+    formData.append('categoryId', uploadForm.categoryId)
+    await uploadDocument(formData)
+    ElMessage.success('上传成功')
+    uploadVisible.value = false
+    loadData()
+  } catch {
+    /* handled */
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function handleDelete(row) {
+  await ElMessageBox.confirm(`确定删除文档「${row.fileName}」吗？`, '提示', { type: 'warning' })
+  try {
+    await deleteDocument(row.id)
+    ElMessage.success('删除成功')
+    loadData()
+  } catch {
+    /* handled */
+  }
+}
+
+onMounted(async () => {
+  await loadCategories()
+  loadData()
+})
+</script>
+
+<style scoped>
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+</style>
