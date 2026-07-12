@@ -49,6 +49,12 @@ const routes = [
         meta: { title: '问答测试' }
       },
       {
+        path: 'a2a-management',
+        name: 'AdminA2AManagement',
+        component: () => import('@/views/admin/A2AManagement.vue'),
+        meta: { title: 'A2A管理' }
+      },
+      {
         path: 'profile',
         name: 'AdminProfile',
         component: () => import('@/views/admin/Profile.vue'),
@@ -73,6 +79,18 @@ const routes = [
         name: 'UserSessionHistory',
         component: () => import('@/views/user/SessionHistory.vue'),
         meta: { title: '会话历史' }
+      },
+      {
+        path: 'resume',
+        name: 'UserResumeBuilder',
+        component: () => import('@/views/user/ResumeBuilder.vue'),
+        meta: { title: '简历生成', fullscreen: true }
+      },
+      {
+        path: 'a2a-protocol',
+        name: 'UserA2AProtocol',
+        component: () => import('@/views/user/A2AProtocol.vue'),
+        meta: { title: 'A2A协议' }
       },
       {
         path: 'profile',
