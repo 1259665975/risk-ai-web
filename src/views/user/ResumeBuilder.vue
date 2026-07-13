@@ -170,6 +170,14 @@
           </div>
         </transition>
 
+        <!-- 预览收起按钮 -->
+        <div class="preview-actions">
+          <button type="button" class="preview-toggle inline" @click="previewCollapsed = !previewCollapsed">
+            <el-icon><component :is="previewCollapsed ? ArrowDown : ArrowUp" /></el-icon>
+            <span>{{ previewCollapsed ? '展开预览' : '收起预览' }}</span>
+          </button>
+        </div>
+
         <!-- 模块导航 -->
         <nav class="module-bar">
           <div
@@ -727,31 +735,46 @@ const RichEditor = defineComponent({
   background: #3d4f5f;
   position: relative;
   flex-shrink: 0;
-  max-height: 340px;
-  transition: max-height 0.3s;
-  overflow: hidden;
+  height: 480px;
+  transition: height 0.3s;
+  overflow: auto;
 }
-.preview-zone.collapsed { max-height: 48px; }
+.preview-zone.collapsed { height: 48px; overflow: hidden; }
 .preview-inner {
   padding: 24px;
-  overflow: auto;
-  max-height: 292px;
+  min-width: 100%;
+  box-sizing: border-box;
+}
+.preview-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: -10px;
+  margin-bottom: 8px;
+  position: relative;
+  z-index: 2;
 }
 .preview-toggle {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 40px;
-  height: 24px;
   border: 0;
-  background: rgba(255,255,255,.15);
-  color: #fff;
-  border-radius: 12px 12px 0 0;
+  background: #fff;
+  color: #2563eb;
+  border-radius: 999px;
   cursor: pointer;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  box-shadow: 0 8px 20px rgba(37,99,235,.16);
+  border: 1px solid #dbeafe;
+  max-width: 120px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
 }
+.preview-toggle span {
+  white-space: normal;
+  word-break: break-word;
+}
+.preview-toggle:hover { background: #eff6ff; }
 
 .resume-paper {
   max-width: 820px;
@@ -764,28 +787,40 @@ const RichEditor = defineComponent({
   line-height: v-bind('resume.lineHeight');
   color: #262626;
 }
-.paper-header { display: flex; gap: 20px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid #f0f0f0; }
+.paper-header { display: flex; gap: 20px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid #f0f0f0; justify-content: center; text-align: center; }
 .paper-avatar img { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; }
+.paper-info { flex: 1 1 auto; }
 .paper-info h1 { margin: 0; font-size: 24px; }
 .paper-intent { color: #595959; margin: 4px 0 8px; }
-.paper-meta { display: flex; flex-wrap: wrap; gap: 12px; color: #8c8c8c; font-size: 13px; }
+.paper-meta { display: flex; flex-wrap: wrap; gap: 12px; color: #8c8c8c; font-size: 13px; justify-content: center; }
 .paper-section { margin-top: 16px; }
 .paper-section h2 {
   font-size: 15px;
-  color: #fff;
-  background: var(--accent, #1890ff);
+  color: #fff !important;
+  background-color: var(--accent, #1890ff) !important;
+  background: var(--accent, #1890ff) !important;
   display: inline-block;
   padding: 4px 14px;
   border-radius: 2px;
   margin: 0 0 10px;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 .resume-paper.blue { --accent: #1890ff; }
 .resume-paper.green { --accent: #52c41a; }
 .resume-paper.dark { --accent: #262626; }
-.entry-head { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 12px; margin-bottom: 4px; }
-.entry-head time { color: #8c8c8c; font-size: 13px; text-align: right; }
+.entry-head { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 12px; margin-bottom: 4px; align-items: baseline; }
+.entry-head strong,
+.entry-head span,
+.entry-head time {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.entry-head time { color: #8c8c8c; font-size: 13px; text-align: right; white-space: nowrap; }
+.entry-body { overflow-wrap: anywhere; word-break: break-word; }
 .entry-body :deep(ul) { padding-left: 18px; margin: 4px 0; }
-.entry-body :deep(p) { margin: 4px 0; }
+.entry-body :deep(p) { margin: 4px 0; overflow-wrap: anywhere; word-break: break-word; }
 
 /* ---- 侧边面板 ---- */
 .side-panel {
@@ -962,6 +997,8 @@ const RichEditor = defineComponent({
   padding: 12px 16px;
   outline: none;
   line-height: 1.72;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 :deep(.rich-body:empty::before) {
   content: attr(data-placeholder);
@@ -969,12 +1006,71 @@ const RichEditor = defineComponent({
 }
 
 /* ---- 打印 ---- */
+@page { margin: 12mm; size: A4; }
 @media print {
+  :global(html), :global(body) {
+    background: #fff !important;
+    color-scheme: light !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  :global(#app) {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  :global(.user-layout) {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
   :global(.user-layout .top-bar) { display: none !important; }
+  :global(.main-content) {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
   .app-header, .side-rail, .module-bar, .editor-zone, .preview-toggle, .side-panel { display: none !important; }
   .resume-app, .app-body, .main-area, .preview-zone { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
   .preview-zone { max-height: none !important; }
   .preview-inner { padding: 0 !important; max-height: none !important; }
-  .resume-paper { box-shadow: none !important; max-width: 100% !important; margin: 0 !important; }
+  .resume-paper {
+    box-shadow: none !important;
+    width: 100% !important;
+    max-width: 820px !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+  }
+  .paper-header { padding-bottom: 10px; margin-bottom: 10px; }
+  .paper-section { margin-top: 10px; }
+  .paper-section + .paper-section { margin-top: 8px; }
+  .paper-entry { margin: 0 0 4px; padding: 0; }
+  .entry-head { gap: 12px; margin-bottom: 2px; grid-template-columns: 1.4fr 1fr auto; }
+  .entry-head strong, .entry-head span { min-width: 0 !important; word-break: break-word !important; overflow: visible !important; }
+  .entry-body { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
+  .entry-body :deep(*) { margin: 0 !important; padding: 0 !important; }
+  .entry-body :deep(p) { margin: 0 !important; padding: 0 !important; line-height: 1.4; }
+  .entry-body :deep(ul) { margin: 0 !important; padding-left: 18px !important; }
+  .entry-body :deep(li) { margin: 0 !important; padding: 0 !important; line-height: 1.4; }
+  .entry-body :deep(ul) li + li { margin-top: 1px !important; }
+  .paper-section h2 {
+    color: #fff !important;
+    background-color: var(--accent, #1890ff) !important;
+    background: var(--accent, #1890ff) !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    page-break-after: avoid;
+  }
+  .entry-body :deep(*) {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+  }
+  .paper-avatar img {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
 }
 </style>
