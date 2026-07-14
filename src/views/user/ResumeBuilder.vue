@@ -8,7 +8,15 @@
       </div>
       <div class="header-right">
         <span class="save-badge"><el-icon><CircleCheck /></el-icon>已自动保存</span>
+        <el-button :icon="Upload" :loading="resumeUploadLoading" @click="triggerResumeUpload">上传简历</el-button>
         <el-button type="primary" :icon="Download" @click="downloadResume">下载简历</el-button>
+        <input
+          ref="resumeInputRef"
+          type="file"
+          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          hidden
+          @change="onResumeFileChange"
+        />
         <el-dropdown @command="handleUserCmd">
           <span class="user-trigger">
             <el-avatar :size="32">{{ username.charAt(0).toUpperCase() }}</el-avatar>
@@ -447,6 +455,7 @@ import {
   Grid, InfoFilled, Plus, Upload, User
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { parseResume } from '@/api/resume'
 
 const STORAGE_KEY = 'risk-ai-resume-v2'
 const router = useRouter()
@@ -457,7 +466,9 @@ const activeModule = ref('basic')
 const activeSideTool = ref('')
 const previewCollapsed = ref(false)
 const avatarInputRef = ref(null)
+const resumeInputRef = ref(null)
 const paperRef = ref(null)
+const resumeUploadLoading = ref(false)
 
 const sideTools = [
   { key: 'template', label: '模板', icon: Grid },
@@ -589,6 +600,231 @@ function onAvatarChange(e) {
   e.target.value = ''
 }
 
+function triggerResumeUpload() {
+  resumeInputRef.value?.click()
+}
+
+async function onResumeFileChange(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  e.target.value = ''
+
+  const validTypes = [
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ]
+  const validExt = /\.(pdf|doc|docx)$/i.test(file.name)
+  if (!validExt && !validTypes.includes(file.type)) {
+    ElMessage.error('请上传 PDF、DOC 或 DOCX 格式的简历')
+    return
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    ElMessage.error('简历文件不能超过 20 MB')
+    return
+  }
+
+  resumeUploadLoading.value = true
+  try {
+    const parsed = await parseResume(file)
+    const updated = applyParsedResume(parsed)
+    if (!updated) {
+      ElMessage.warning('已上传，但没有识别到可回填的简历信息')
+      return
+    }
+    activeModule.value = 'basic'
+    ElMessage.success('简历已解析并回填')
+  } finally {
+    resumeUploadLoading.value = false
+  }
+}
+
+function applyParsedResume(payload) {
+  const data = payload?.resume || payload?.data || payload
+  if (!data || typeof data !== 'object') return false
+  let changed = false
+
+  const profile = data.profile || data.basicInfo || data.basic || data.personalInfo || data
+  changed = mergeProfile(profile) || changed
+
+  changed = replaceList('education', pickList(data, ['education', 'educations', 'educationList']), normalizeEducation) || changed
+  changed = replaceList('work', pickList(data, ['work', 'works', 'workExperience', 'workExperiences', 'workList', 'jobs']), normalizeExperience) || changed
+  changed = replaceList('intern', pickList(data, ['intern', 'interns', 'internship', 'internships', 'internExperience', 'internExperiences']), normalizeExperience) || changed
+  changed = replaceList('projects', pickList(data, ['projects', 'projectList', 'projectExperience', 'projectExperiences']), normalizeProject) || changed
+
+  changed = setHtml('skillsHtml', firstValue(data, ['skillsHtml', 'skills', 'skillList', 'professionalSkills'])) || changed
+  changed = setHtml('honorsHtml', firstValue(data, ['honorsHtml', 'honors', 'certificates', 'awards'])) || changed
+  changed = setHtml('selfReviewHtml', firstValue(data, ['selfReviewHtml', 'selfReview', 'selfEvaluation', 'summary', 'advantage'])) || changed
+
+  const custom = data.custom || data.customModule
+  if (custom && typeof custom === 'object') {
+    assignIfValue(resume.custom, 'title', firstValue(custom, ['title', 'name']))
+    if (assignIfValue(resume.custom, 'content', toHtml(firstValue(custom, ['content', 'desc', 'description'])))) {
+      setModuleVisible('custom')
+      changed = true
+    }
+  }
+
+  return changed
+}
+
+function mergeProfile(profile) {
+  let changed = false
+  const mappings = {
+    name: ['name', 'realName', '姓名'],
+    birthday: ['birthday', 'birthDate', '出生日期'],
+    age: ['age', '年龄'],
+    gender: ['gender', 'sex', '性别'],
+    workYears: ['workYears', 'experience', '工作年限', '工作经验'],
+    intent: ['intent', 'jobIntent', 'position', 'targetPosition', '求职意向'],
+    phone: ['phone', 'mobile', 'telephone', '手机号', '电话'],
+    email: ['email', 'mail', '邮箱'],
+    political: ['political', 'politicalStatus', '政治面貌']
+  }
+  Object.entries(mappings).forEach(([key, keys]) => {
+    changed = assignIfValue(resume.profile, key, firstValue(profile, keys)) || changed
+  })
+  if (resume.profile.age) resume.profile.showAge = true
+
+  const extraValues = [
+    ['学历', firstValue(profile, ['degree', 'education', 'highestDegree', '学历'])],
+    ['现居地', firstValue(profile, ['address', 'location', 'city', '现居地'])],
+    ['GitHub', firstValue(profile, ['github', 'GitHub'])],
+    ['博客', firstValue(profile, ['blog', 'website', '博客'])]
+  ].filter(([, value]) => hasValue(value))
+
+  if (Array.isArray(profile.extras)) {
+    profile.extras.forEach(item => {
+      const label = item.label || item.name || item.key
+      const value = item.value || item.content
+      if (hasValue(label) && hasValue(value)) extraValues.push([label, value])
+    })
+  }
+  if (extraValues.length) {
+    resume.profile.extras = dedupeExtras(extraValues)
+    changed = true
+  }
+  return changed
+}
+
+function replaceList(key, rawList, normalize) {
+  if (!Array.isArray(rawList) || !rawList.length) return false
+  const list = rawList.map(normalize).filter(item => Object.values(item).some(hasValue))
+  if (!list.length) return false
+  resume[key] = list
+  setModuleVisible(key)
+  return true
+}
+
+function normalizeEducation(item) {
+  return {
+    school: firstValue(item, ['school', 'university', 'college', '学校']),
+    major: firstValue(item, ['major', '专业']),
+    degree: firstValue(item, ['degree', 'education', '学历']) || '本科',
+    start: normalizeMonth(firstValue(item, ['start', 'startDate', 'begin', '开始时间'])),
+    end: normalizeMonth(firstValue(item, ['end', 'endDate', 'finish', '毕业时间', '结束时间'])),
+    desc: toHtml(firstValue(item, ['desc', 'description', 'detail', 'content', '经历描述']))
+  }
+}
+
+function normalizeExperience(item) {
+  return {
+    company: firstValue(item, ['company', 'name', 'organization', '公司']),
+    role: firstValue(item, ['role', 'position', 'title', '职位']),
+    start: normalizeMonth(firstValue(item, ['start', 'startDate', 'begin', '开始时间'])),
+    end: normalizeMonth(firstValue(item, ['end', 'endDate', 'finish', '结束时间'])),
+    present: isPresent(firstValue(item, ['present', 'current', 'isCurrent'])),
+    desc: toHtml(firstValue(item, ['desc', 'description', 'detail', 'content', 'responsibilities', 'achievements']))
+  }
+}
+
+function normalizeProject(item) {
+  return {
+    name: firstValue(item, ['name', 'projectName', '项目名称']),
+    role: firstValue(item, ['role', 'position', 'title', '职责']),
+    start: normalizeMonth(firstValue(item, ['start', 'startDate', 'begin', '开始时间'])),
+    end: normalizeMonth(firstValue(item, ['end', 'endDate', 'finish', '结束时间'])),
+    present: isPresent(firstValue(item, ['present', 'current', 'isCurrent'])),
+    desc: toHtml(firstValue(item, ['desc', 'description', 'detail', 'content', '项目描述']))
+  }
+}
+
+function setHtml(key, value) {
+  if (!hasValue(value)) return false
+  resume[key] = toHtml(value)
+  const moduleKeyMap = { skillsHtml: 'skills', honorsHtml: 'honors', selfReviewHtml: 'selfReview' }
+  setModuleVisible(moduleKeyMap[key])
+  return true
+}
+
+function setModuleVisible(key) {
+  if (!key) return
+  const mod = modules.find(item => item.key === key)
+  if (mod) mod.visible = true
+}
+
+function assignIfValue(target, key, value) {
+  if (!hasValue(value)) return false
+  target[key] = String(value).trim()
+  return true
+}
+
+function pickList(data, keys) {
+  const value = firstValue(data, keys)
+  return Array.isArray(value) ? value : []
+}
+
+function firstValue(source, keys) {
+  if (!source || typeof source !== 'object') return ''
+  for (const key of keys) {
+    const value = source[key]
+    if (hasValue(value)) return value
+  }
+  return ''
+}
+
+function hasValue(value) {
+  return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && String(value).trim() !== ''
+}
+
+function toHtml(value) {
+  if (Array.isArray(value)) return `<ul>${value.map(normalizeTextItem).filter(hasValue).map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+  const text = String(value || '').trim()
+  if (!text) return ''
+  if (/<[a-z][\s\S]*>/i.test(text)) return text
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  if (lines.length > 1) return `<ul>${lines.map(line => `<li>${escapeHtml(line.replace(/^[-•]\s*/, ''))}</li>`).join('')}</ul>`
+  return `<p>${escapeHtml(text)}</p>`
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
+}
+
+function normalizeMonth(value) {
+  if (!hasValue(value)) return ''
+  return String(value).trim().replace(/[.-]/g, '/').replace(/^(\d{4})\/(\d{1,2}).*$/, (_, y, m) => `${y}/${m.padStart(2, '0')}`)
+}
+
+function normalizeTextItem(item) {
+  if (!item || typeof item !== 'object') return String(item || '').trim()
+  return String(item.content || item.desc || item.description || item.name || item.title || '').trim()
+}
+
+function isPresent(value) {
+  if (typeof value === 'boolean') return value
+  return ['true', '1', 'yes', '至今', '当前', '在职'].includes(String(value || '').trim().toLowerCase())
+}
+
+function dedupeExtras(items) {
+  const map = new Map()
+  items.forEach(([label, value]) => {
+    const key = String(label).trim()
+    if (key && hasValue(value)) map.set(key, { label: key, value: String(value).trim() })
+  })
+  return [...map.values()]
+}
+
 function addHiddenModule() {
   const hidden = modules.find(m => !m.visible && m.key !== 'basic')
   if (hidden) {
@@ -601,7 +837,13 @@ function addHiddenModule() {
 }
 
 function downloadResume() {
+  const name = resume.profile.name?.trim() || '个人简历'
+  const oldTitle = document.title
+  document.title = `${name}_个人简历`
   window.print()
+  setTimeout(() => {
+    document.title = oldTitle
+  }, 500)
 }
 
 function handleUserCmd(cmd) {
